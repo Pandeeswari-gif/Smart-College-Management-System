@@ -1,18 +1,34 @@
 
 const dns = require("node:dns");
 
-// MongoDB Atlas DNS configuration
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
-
+// Load environment variables
 require("dotenv").config();
 
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const path = require("node:path");
+const fs = require("node:fs");
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+
+// ==================================
+// DNS CONFIGURATION
+// ==================================
+
+// Use Windows default DNS resolver.
+// If Atlas DNS fails, test DNS separately.
+ 
+// ==================================
+// CREATE UPLOADS DIRECTORY
+// ==================================
+
+const uploadDir = path.join(__dirname, "uploads");
+
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
 
 // ==================================
 // MIDDLEWARE
@@ -32,37 +48,37 @@ app.use(
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Serve frontend static files if available
-app.use(express.static(path.join(__dirname, "public")));
+// Serve uploaded profile pictures
+app.use("/uploads", express.static(uploadDir));
 
 // ==================================
 // IMPORT ROUTES
 // ==================================
 
-// Authentication routes
+// Authentication
 const authRoutes = require("./routes/authRoutes");
 
-// JWT middleware
+// JWT Middleware
 const authMiddleware = require("./middleware/authMiddleware");
 
-// Existing management routes
+// Management routes
 const departmentRoutes = require("./routes/departmentRoutes");
 const staffRoutes = require("./routes/staffRoutes");
 const studentRoutes = require("./routes/studentRoutes");
 const parentRoutes = require("./routes/parentRoutes");
 
+// User management route
+const userRoutes = require("./routes/userRoutes");
+
 // ==================================
-// PUBLIC API ROUTES
+// PUBLIC ROUTES
 // ==================================
 
-// Registration and Login do not require a token
 app.use("/auth", authRoutes);
 
 // ==================================
-// PROTECTED API ROUTES
+// PROTECTED ROUTES
 // ==================================
-
-// All these routes require a valid JWT token
 
 app.use("/departments", authMiddleware, departmentRoutes);
 
@@ -72,23 +88,46 @@ app.use("/students", authMiddleware, studentRoutes);
 
 app.use("/parents", authMiddleware, parentRoutes);
 
+// Add new user and upload profile picture
+app.use("/users", authMiddleware, userRoutes);
+
 // ==================================
 // HOME ROUTE
 // ==================================
 
 app.get("/", (req, res) => {
-  res.json({
+  res.status(200).json({
     success: true,
-    message: "College Management System API is running",
+    message: "Smart College Management System API is running",
+
     endpoints: {
       register: "POST /auth/register",
       login: "POST /auth/login",
       departments: "/departments",
       staff: "/staff",
       students: "/students",
-      parents: "/parents"
+      parents: "/parents",
+      addUser: "POST /users",
+      profilePictures: "/uploads"
     }
   });
+});
+
+// ==================================
+// MULTER ERROR HANDLER
+// ==================================
+
+app.use((err, req, res, next) => {
+  if (err) {
+    console.error("Upload/API Error:", err.message);
+
+    return res.status(400).json({
+      success: false,
+      message: err.message || "Something went wrong"
+    });
+  }
+
+  next();
 });
 
 // ==================================
@@ -125,7 +164,12 @@ async function startServer() {
     app.listen(PORT, () => {
       console.log(`Server running at http://localhost:${PORT}`);
       console.log("Authentication API: /auth");
-      console.log("Protected APIs: /departments, /staff, /students, /parents");
+      console.log("Department API: /departments");
+      console.log("Staff API: /staff");
+      console.log("Student API: /students");
+      console.log("Parent API: /parents");
+      console.log("User API: /users");
+      console.log("Profile Picture API: /uploads");
     });
 
   } catch (error) {
