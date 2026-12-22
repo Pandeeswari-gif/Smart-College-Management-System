@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState } from "react";
+import API_URL from "../services/api";
 
 function AddUser() {
   const [name, setName] = useState("");
@@ -77,7 +78,7 @@ function AddUser() {
 
       const token = localStorage.getItem("token");
 
-      const response = await fetch("http://localhost:5001/users", {
+      const response = await fetch(`${API_URL}/users`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`
