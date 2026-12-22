@@ -43,25 +43,30 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+
 // ==================================
 // CORS CONFIGURATION
 // ==================================
 
-const allowedOrigins = (
-  process.env.CLIENT_URL ||
-  "http://localhost:5173,http://localhost:5174,http://localhost:5175"
-)
-  .split(",")
-  .map((origin) => origin.trim().replace(/\/$/, ""))
-  .filter(Boolean);
+const allowedOrigins = [
+  "https://smartcampus-frontend-liard.vercel.app",
+  ...(process.env.CLIENT_URL || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
+  "http://localhost:5173",
+  "http://localhost:5174",
+  "http://localhost:5175"
+];
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+      if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ""))) {
         return callback(null, true);
       }
 
+      console.error("Blocked CORS origin:", origin);
       return callback(new Error("Not allowed by CORS"));
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -69,6 +74,7 @@ app.use(
     credentials: true
   })
 );
+
 
 // ==================================
 // BODY PARSER
