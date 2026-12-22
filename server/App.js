@@ -1,6 +1,21 @@
 
 require("dotenv").config();
 
+const dns = require("node:dns");
+
+// ==================================
+// DNS CONFIGURATION
+// ==================================
+
+if (process.env.NODE_ENV === "development") {
+  dns.setServers(["8.8.8.8", "8.8.4.4"]);
+  console.log("Development DNS: Google DNS enabled");
+}
+
+// ==================================
+// IMPORT PACKAGES
+// ==================================
+
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
@@ -13,8 +28,9 @@ const app = express();
 // SERVER CONFIGURATION
 // ==================================
 
-const PORT = process.env.PORT || 5001;
+const PORT = Number(process.env.PORT) || 5001;
 
+let server = null;
 let isShuttingDown = false;
 
 // ==================================
@@ -31,25 +47,25 @@ if (!fs.existsSync(uploadDir)) {
 // CORS CONFIGURATION
 // ==================================
 
+const allowedOrigins = (
+  process.env.CLIENT_URL ||
+  "http://localhost:5173,http://localhost:5174,http://localhost:5175"
+)
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: [
-  "http://localhost:5173",
-  "http://localhost:5174",
-  "http://localhost:5175"
-],
-    methods: [
-      "GET",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS"
-    ],
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization"
-    ],
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS"));
+    },
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true
   })
 );
@@ -95,11 +111,11 @@ function isDatabaseConnected() {
 }
 
 mongoose.connection.on("connected", () => {
-  console.log("MongoDB Local Connected Successfully!");
+  console.log("MongoDB Atlas Connected Successfully!");
 });
 
 mongoose.connection.on("disconnected", () => {
-  console.log("MongoDB Disconnected!");
+  console.log("MongoDB Atlas Disconnected!");
 });
 
 mongoose.connection.on("error", (error) => {
@@ -114,7 +130,7 @@ function checkDatabase(req, res, next) {
   if (!isDatabaseConnected()) {
     return res.status(503).json({
       success: false,
-      message: "Local MongoDB is not connected. Please try again later."
+      message: "MongoDB Atlas is not connected."
     });
   }
 
@@ -122,7 +138,7 @@ function checkDatabase(req, res, next) {
 }
 
 // ==================================
-// PUBLIC AUTH ROUTES
+// AUTH ROUTES
 // ==================================
 
 app.use("/auth", checkDatabase, authRoutes);
@@ -131,40 +147,11 @@ app.use("/auth", checkDatabase, authRoutes);
 // PROTECTED ROUTES
 // ==================================
 
-app.use(
-  "/departments",
-  checkDatabase,
-  authMiddleware,
-  departmentRoutes
-);
-
-app.use(
-  "/staff",
-  checkDatabase,
-  authMiddleware,
-  staffRoutes
-);
-
-app.use(
-  "/students",
-  checkDatabase,
-  authMiddleware,
-  studentRoutes
-);
-
-app.use(
-  "/parents",
-  checkDatabase,
-  authMiddleware,
-  parentRoutes
-);
-
-app.use(
-  "/users",
-  checkDatabase,
-  authMiddleware,
-  userRoutes
-);
+app.use("/departments", checkDatabase, authMiddleware, departmentRoutes);
+app.use("/staff", checkDatabase, authMiddleware, staffRoutes);
+app.use("/students", checkDatabase, authMiddleware, studentRoutes);
+app.use("/parents", checkDatabase, authMiddleware, parentRoutes);
+app.use("/users", checkDatabase, authMiddleware, userRoutes);
 
 // ==================================
 // HOME ROUTE
@@ -178,7 +165,9 @@ app.get("/", (req, res) => {
     message: "Smart College Management System API is running",
     server: "Running",
     database: connected ? "Connected" : "Disconnected",
-    databaseType: "Local MongoDB",
+    databaseType: "MongoDB Atlas",
+    databaseName: mongoose.connection.name || "Not Connected",
+
     endpoints: {
       register: "POST /auth/register",
       login: "POST /auth/login",
@@ -204,7 +193,7 @@ app.get("/health", (req, res) => {
     success: connected,
     server: "Running",
     database: connected ? "Connected" : "Disconnected",
-    databaseType: "Local MongoDB",
+    databaseType: "MongoDB Atlas",
     databaseName: mongoose.connection.name || "Not Connected",
     databaseState: mongoose.connection.readyState
   });
@@ -226,7 +215,7 @@ app.use((req, res) => {
 // ==================================
 
 app.use((err, req, res, next) => {
-  console.error("API Error:", err);
+  console.error("API Error:", err.message);
 
   if (res.headersSent) {
     return next(err);
@@ -239,89 +228,62 @@ app.use((err, req, res, next) => {
 });
 
 // ==================================
-// LOCAL MONGODB CONNECTION
+// MONGODB URI VALIDATION
+// ==================================
+
+function validateMongoURI(uri) {
+  if (!uri) {
+    throw new Error("MONGODB_URI missing in server/.env");
+  }
+
+  if (
+    !uri.startsWith("mongodb+srv://") &&
+    !uri.startsWith("mongodb://")
+  ) {
+    throw new Error("Invalid MongoDB URI format.");
+  }
+
+  if (uri.startsWith("mongodb+srv://")) {
+    const hostPart = uri
+      .split("@")[1]
+      ?.split("/")[0]
+      ?.split("?")[0];
+
+    if (!hostPart || hostPart.includes(":")) {
+      throw new Error(
+        "Invalid MongoDB SRV URI. Check username, password and cluster hostname. Do not add a port number."
+      );
+    }
+  }
+
+  return uri;
+}
+
+// ==================================
+// MONGODB ATLAS CONNECTION
 // ==================================
 
 async function connectDatabase() {
   if (!process.env.JWT_SECRET) {
-    console.error("JWT_SECRET missing in server/.env");
-    return;
+    throw new Error("JWT_SECRET missing in server/.env");
   }
 
-  const MONGODB_URI =
-    process.env.MONGODB_URI ||
-    "mongodb://127.0.0.1:27017/smartcollege";
+  const mongodbUri = validateMongoURI(
+    process.env.MONGODB_URI?.trim()
+  );
 
-  let retryDelay = 5000;
+  console.log("Connecting to MongoDB Atlas...");
 
-  while (!isShuttingDown) {
-    try {
-      console.log("Connecting to Local MongoDB...");
-      console.log("Database: smartcollege");
+  await mongoose.connect(mongodbUri, {
+    serverSelectionTimeoutMS: 20000,
+    connectTimeoutMS: 20000,
+    socketTimeoutMS: 45000,
+    maxPoolSize: 10,
+    family: 4
+  });
 
-      await mongoose.connect(MONGODB_URI, {
-        serverSelectionTimeoutMS: 10000,
-        connectTimeoutMS: 10000,
-        socketTimeoutMS: 45000
-      });
-
-      console.log("MongoDB Local Connected Successfully!");
-      console.log("Database Name:", mongoose.connection.name);
-
-      return;
-
-    } catch (error) {
-      console.error("Local MongoDB Connection Failed!");
-      console.error("Error Name:", error.name);
-      console.error("Error Message:", error.message);
-
-      if (isShuttingDown) break;
-
-      console.log(
-        `Retrying in ${retryDelay / 1000} seconds...`
-      );
-
-      await new Promise((resolve) => {
-        setTimeout(resolve, retryDelay);
-      });
-
-      retryDelay = Math.min(retryDelay * 2, 30000);
-    }
-  }
+  console.log("Database Name:", mongoose.connection.name);
 }
-
-// ==================================
-// START HTTP SERVER
-// ==================================
-
-const server = app.listen(PORT, () => {
-  console.log("===================================");
-  console.log("SMART COLLEGE MANAGEMENT SYSTEM");
-  console.log("===================================");
-  console.log("SERVER STARTED SUCCESSFULLY");
-  console.log(`Server URL: http://localhost:${PORT}`);
-  console.log(`Health Check: http://localhost:${PORT}/health`);
-  console.log("Database: Local MongoDB");
-  console.log("===================================");
-});
-
-// ==================================
-// HANDLE SERVER ERRORS
-// ==================================
-
-server.on("error", (error) => {
-  console.error("HTTP Server Error:", error.message);
-
-  if (error.code === "EADDRINUSE") {
-    console.error(`Port ${PORT} is already in use.`);
-  }
-});
-
-// ==================================
-// START DATABASE CONNECTION
-// ==================================
-
-connectDatabase();
 
 // ==================================
 // GRACEFUL SHUTDOWN
@@ -334,21 +296,74 @@ async function shutdown() {
 
   console.log("\nShutting down application...");
 
-  server.close(async () => {
-    try {
-      await mongoose.disconnect();
-
-      console.log("Local MongoDB disconnected.");
-      console.log("Application stopped.");
-
-      process.exit(0);
-
-    } catch (error) {
-      console.error("Shutdown error:", error.message);
-      process.exit(1);
+  try {
+    if (server) {
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+      });
     }
-  });
+
+    await mongoose.disconnect();
+
+    console.log("MongoDB Atlas disconnected.");
+    console.log("Application stopped.");
+
+    process.exit(0);
+  } catch (error) {
+    console.error("Shutdown error:", error.message);
+    process.exit(1);
+  }
 }
+
+// ==================================
+// START SERVER
+// ==================================
+
+async function startServer() {
+  try {
+    await connectDatabase();
+
+    if (isShuttingDown) return;
+
+    server = app.listen(PORT, "0.0.0.0", () => {
+      console.log("===================================");
+      console.log("SMART COLLEGE MANAGEMENT SYSTEM");
+      console.log("===================================");
+      console.log("SERVER STARTED SUCCESSFULLY");
+      console.log(`Server Port: ${PORT}`);
+      console.log(`Health Check: http://localhost:${PORT}/health`);
+      console.log("Database: MongoDB Atlas");
+      console.log("===================================");
+    });
+
+    server.on("error", (error) => {
+      console.error("HTTP Server Error:", error.message);
+
+      if (error.code === "EADDRINUSE") {
+        console.error(`Port ${PORT} is already in use.`);
+      }
+
+      process.exit(1);
+    });
+
+  } catch (error) {
+    console.error("MongoDB Atlas Connection Failed!");
+    console.error("Error Name:", error.name);
+    console.error("Error Message:", error.message);
+
+    process.exit(1);
+  }
+}
+
+// ==================================
+// SHUTDOWN HANDLERS
+// ==================================
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+// ==================================
+// START APPLICATION
+// ==================================
+
+startServer();
