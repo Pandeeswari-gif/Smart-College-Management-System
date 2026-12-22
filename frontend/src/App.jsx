@@ -5,37 +5,73 @@ import {
   Routes,
   Route,
   Navigate,
-  Link,
+  NavLink,
   Outlet,
-  useNavigate
+  useNavigate,
+  useLocation
 } from "react-router-dom";
 
 // Components
 import Login from "./components/Login";
 import Register from "./components/Register";
+import Dashboard from "./components/Dashboard";
 import Department from "./components/Department";
 import Staff from "./components/Staff";
 import Student from "./components/Student";
 import Parent from "./components/Parent";
 import AddUser from "./components/AddUser";
 
-// CSS
 import "./App.css";
 
-// Protected Route
+// ======================================
+// SAFE USER DATA
+// ======================================
+
+const getUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "{}");
+  } catch {
+    return {};
+  }
+};
+
+// ======================================
+// NAVIGATION ITEMS
+// ======================================
+
+const navigationItems = [
+  { name: "Overview", path: "/dashboard", icon: "⌂" },
+  { name: "Departments", path: "/departments", icon: "▦" },
+  { name: "Staff", path: "/staff", icon: "♙" },
+  { name: "Students", path: "/students", icon: "♧" },
+  { name: "Parents", path: "/parents", icon: "♡" },
+  { name: "Add User", path: "/add-user", icon: "+" }
+];
+
+// ======================================
+// PROTECTED ROUTE
+// ======================================
+
 function ProtectedRoute() {
   const token = localStorage.getItem("token");
 
   return token ? <Outlet /> : <Navigate to="/login" replace />;
 }
 
-// Dashboard
-function Dashboard() {
-  const navigate = useNavigate();
+// ======================================
+// DASHBOARD LAYOUT
+// ======================================
 
-  const user = JSON.parse(
-    localStorage.getItem("user") || "{}"
-  );
+function DashboardLayout() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const user = getUser();
+
+  const currentPage =
+    navigationItems.find(
+      (item) => item.path === location.pathname
+    )?.name || "Dashboard";
 
   // Logout
   const handleLogout = () => {
@@ -45,69 +81,195 @@ function Dashboard() {
     navigate("/login", { replace: true });
   };
 
+  // Current date
+  const today = new Date().toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric"
+  });
+
   return (
-    <div className="dashboard">
+    <div className="dashboard-layout">
 
-      {/* Header */}
-      <header className="dashboard-header">
+      {/* SIDEBAR */}
 
-        <h2>College Management System</h2>
+      <aside className="sidebar">
 
-        <div className="dashboard-user">
+        {/* BRAND */}
 
-          <span>
-            Welcome, {user.name || "User"}
-          </span>
+        <NavLink to="/dashboard" className="sidebar-brand">
 
-          <button onClick={handleLogout}>
-            Logout
+          <div className="brand-icon">S</div>
+
+          <div className="brand-text">
+            <h2>SmartCampus</h2>
+            <span>COLLEGE MANAGEMENT</span>
+          </div>
+
+        </NavLink>
+
+        {/* NAVIGATION LABEL */}
+
+        <div className="sidebar-section-label">
+          WORKSPACE
+        </div>
+
+        {/* NAVIGATION */}
+
+        <nav className="sidebar-nav">
+
+          {navigationItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.path === "/dashboard"}
+              className={({ isActive }) =>
+                `sidebar-link ${isActive ? "active" : ""}`
+              }
+              title={item.name}
+            >
+
+              <span className="sidebar-link-icon">
+                {item.icon}
+              </span>
+
+              <span className="sidebar-link-text">
+                {item.name}
+              </span>
+
+              <span className="sidebar-link-arrow">
+                ›
+              </span>
+
+            </NavLink>
+          ))}
+
+        </nav>
+
+        {/* SIDEBAR BOTTOM */}
+
+        <div className="sidebar-bottom">
+
+          <div className="sidebar-help">
+
+            <div className="help-icon">✦</div>
+
+            <h4>Smart Campus</h4>
+
+            <p>
+              Your college management, simplified.
+            </p>
+
+          </div>
+
+          <button
+            className="sidebar-logout"
+            onClick={handleLogout}
+            type="button"
+          >
+
+            <span className="logout-icon">↪</span>
+
+            <span>Sign out</span>
+
           </button>
 
         </div>
 
-      </header>
+      </aside>
 
-      {/* Navigation */}
-      <nav className="dashboard-nav">
+      {/* MAIN CONTENT */}
 
-        <Link to="/departments">
-          Departments
-        </Link>
+      <div className="dashboard-main">
 
-        <Link to="/staff">
-          Staff
-        </Link>
+        {/* TOP HEADER */}
 
-        <Link to="/students">
-          Students
-        </Link>
+        <header className="topbar">
 
-        <Link to="/parents">
-          Parents
-        </Link>
+          <div className="topbar-title">
 
-        <Link to="/add-user">
-          Add User
-        </Link>
+            <span>
+              WORKSPACE / {currentPage.toUpperCase()}
+            </span>
 
-      </nav>
+            <h2>{currentPage}</h2>
 
-      {/* Main Content */}
-      <main className="dashboard-content">
-        <Outlet />
-      </main>
+          </div>
+
+          <div className="topbar-right">
+
+            <div className="topbar-date">
+
+              <span>▦</span>
+
+              {today}
+
+            </div>
+
+            <div className="topbar-divider"></div>
+
+            <div className="topbar-user">
+
+              <div className="user-avatar">
+                {(user?.name || "U").charAt(0).toUpperCase()}
+              </div>
+
+              <div className="user-details">
+
+                <strong>
+                  {user?.name || "User"}
+                </strong>
+
+                <span>
+                  {user?.role || "College User"}
+                </span>
+
+              </div>
+
+            </div>
+
+          </div>
+
+        </header>
+
+        {/* PAGE CONTENT */}
+
+        <main className="dashboard-content">
+
+          <Outlet context={{ user }} />
+
+        </main>
+
+        {/* FOOTER */}
+
+        <footer className="dashboard-footer">
+
+          <span>
+            © {new Date().getFullYear()} SmartCampus
+          </span>
+
+          <span>
+            Designed for smarter campus management ✦
+          </span>
+
+        </footer>
+
+      </div>
 
     </div>
   );
 }
 
-// Main App
+// ======================================
+// MAIN APP ROUTES
+// ======================================
+
 function App() {
   return (
-
     <Routes>
 
-      {/* Public Routes */}
+      {/* PUBLIC ROUTES */}
+
       <Route
         path="/login"
         element={<Login />}
@@ -118,32 +280,56 @@ function App() {
         element={<Register />}
       />
 
-      {/* Protected Routes */}
+      {/* PROTECTED ROUTES */}
+
       <Route element={<ProtectedRoute />}>
 
-        <Route element={<Dashboard />}>
+        <Route element={<DashboardLayout />}>
+
+          {/* DASHBOARD */}
+
+          <Route
+            path="/dashboard"
+            element={<Dashboard />}
+          />
+
+          {/* ROOT REDIRECT */}
+
+          <Route
+            path="/"
+            element={<Navigate to="/dashboard" replace />}
+          />
+
+          {/* DEPARTMENTS */}
 
           <Route
             path="/departments"
             element={<Department />}
           />
 
+          {/* STAFF */}
+
           <Route
             path="/staff"
             element={<Staff />}
           />
+
+          {/* STUDENTS */}
 
           <Route
             path="/students"
             element={<Student />}
           />
 
+          {/* PARENTS */}
+
           <Route
             path="/parents"
             element={<Parent />}
           />
 
-          {/* Add User Route */}
+          {/* ADD USER */}
+
           <Route
             path="/add-user"
             element={<AddUser />}
@@ -153,19 +339,14 @@ function App() {
 
       </Route>
 
-      {/* Default Routes */}
-      <Route
-        path="/"
-        element={<Navigate to="/departments" replace />}
-      />
+      {/* INVALID ROUTES */}
 
       <Route
         path="*"
-        element={<Navigate to="/departments" replace />}
+        element={<Navigate to="/dashboard" replace />}
       />
 
     </Routes>
-
   );
 }
 

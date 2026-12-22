@@ -8,6 +8,7 @@ const userSchema = new mongoose.Schema(
       required: true,
       trim: true
     },
+
     email: {
       type: String,
       required: true,
@@ -15,16 +16,26 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true
     },
+
     password: {
       type: String,
       required: true
     },
+
+    role: {
+      type: String,
+      enum: ["student", "staff", "parent"],
+      default: "student"
+    },
+
     profilePicture: {
       type: String,
       default: ""
     }
   },
-  { timestamps: true }
+  {
+    timestamps: true
+  }
 );
 
 module.exports = mongoose.model("User", userSchema);

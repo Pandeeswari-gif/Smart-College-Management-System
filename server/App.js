@@ -1,7 +1,4 @@
 
-const dns = require("node:dns");
-
-// Load environment variables
 require("dotenv").config();
 
 const express = require("express");
@@ -11,17 +8,17 @@ const path = require("node:path");
 const fs = require("node:fs");
 
 const app = express();
+
+// ==================================
+// SERVER CONFIGURATION
+// ==================================
+
 const PORT = process.env.PORT || 5001;
 
-// ==================================
-// DNS CONFIGURATION
-// ==================================
+let isShuttingDown = false;
 
-// Use Windows default DNS resolver.
-// If Atlas DNS fails, test DNS separately.
- 
 // ==================================
-// CREATE UPLOADS DIRECTORY
+// UPLOAD DIRECTORY
 // ==================================
 
 const uploadDir = path.join(__dirname, "uploads");
@@ -31,75 +28,157 @@ if (!fs.existsSync(uploadDir)) {
 }
 
 // ==================================
-// MIDDLEWARE
+// CORS CONFIGURATION
 // ==================================
 
 app.use(
   cors({
     origin: [
-      "http://localhost:5173",
-      "http://localhost:5174"
+  "http://localhost:5173",
+  "http://localhost:5174",
+  "http://localhost:5175"
+],
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS"
     ],
-    methods: ["GET", "POST", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"]
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization"
+    ],
+    credentials: true
   })
 );
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// ==================================
+// BODY PARSER
+// ==================================
 
-// Serve uploaded profile pictures
+app.use(express.json({ limit: "10mb" }));
+
+app.use(
+  express.urlencoded({
+    extended: true,
+    limit: "10mb"
+  })
+);
+
+// ==================================
+// STATIC UPLOADS
+// ==================================
+
 app.use("/uploads", express.static(uploadDir));
 
 // ==================================
 // IMPORT ROUTES
 // ==================================
 
-// Authentication
 const authRoutes = require("./routes/authRoutes");
-
-// JWT Middleware
 const authMiddleware = require("./middleware/authMiddleware");
 
-// Management routes
 const departmentRoutes = require("./routes/departmentRoutes");
 const staffRoutes = require("./routes/staffRoutes");
 const studentRoutes = require("./routes/studentRoutes");
 const parentRoutes = require("./routes/parentRoutes");
-
-// User management route
 const userRoutes = require("./routes/userRoutes");
 
 // ==================================
-// PUBLIC ROUTES
+// DATABASE STATUS
 // ==================================
 
-app.use("/auth", authRoutes);
+function isDatabaseConnected() {
+  return mongoose.connection.readyState === 1;
+}
+
+mongoose.connection.on("connected", () => {
+  console.log("MongoDB Local Connected Successfully!");
+});
+
+mongoose.connection.on("disconnected", () => {
+  console.log("MongoDB Disconnected!");
+});
+
+mongoose.connection.on("error", (error) => {
+  console.error("MongoDB Error:", error.message);
+});
+
+// ==================================
+// DATABASE MIDDLEWARE
+// ==================================
+
+function checkDatabase(req, res, next) {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      success: false,
+      message: "Local MongoDB is not connected. Please try again later."
+    });
+  }
+
+  next();
+}
+
+// ==================================
+// PUBLIC AUTH ROUTES
+// ==================================
+
+app.use("/auth", checkDatabase, authRoutes);
 
 // ==================================
 // PROTECTED ROUTES
 // ==================================
 
-app.use("/departments", authMiddleware, departmentRoutes);
+app.use(
+  "/departments",
+  checkDatabase,
+  authMiddleware,
+  departmentRoutes
+);
 
-app.use("/staff", authMiddleware, staffRoutes);
+app.use(
+  "/staff",
+  checkDatabase,
+  authMiddleware,
+  staffRoutes
+);
 
-app.use("/students", authMiddleware, studentRoutes);
+app.use(
+  "/students",
+  checkDatabase,
+  authMiddleware,
+  studentRoutes
+);
 
-app.use("/parents", authMiddleware, parentRoutes);
+app.use(
+  "/parents",
+  checkDatabase,
+  authMiddleware,
+  parentRoutes
+);
 
-// Add new user and upload profile picture
-app.use("/users", authMiddleware, userRoutes);
+app.use(
+  "/users",
+  checkDatabase,
+  authMiddleware,
+  userRoutes
+);
 
 // ==================================
 // HOME ROUTE
 // ==================================
 
 app.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Smart College Management System API is running",
+  const connected = isDatabaseConnected();
 
+  res.status(connected ? 200 : 503).json({
+    success: connected,
+    message: "Smart College Management System API is running",
+    server: "Running",
+    database: connected ? "Connected" : "Disconnected",
+    databaseType: "Local MongoDB",
     endpoints: {
       register: "POST /auth/register",
       login: "POST /auth/login",
@@ -107,27 +186,28 @@ app.get("/", (req, res) => {
       staff: "/staff",
       students: "/students",
       parents: "/parents",
-      addUser: "POST /users",
-      profilePictures: "/uploads"
+      users: "/users",
+      profilePictures: "/uploads",
+      health: "/health"
     }
   });
 });
 
 // ==================================
-// MULTER ERROR HANDLER
+// HEALTH CHECK
 // ==================================
 
-app.use((err, req, res, next) => {
-  if (err) {
-    console.error("Upload/API Error:", err.message);
+app.get("/health", (req, res) => {
+  const connected = isDatabaseConnected();
 
-    return res.status(400).json({
-      success: false,
-      message: err.message || "Something went wrong"
-    });
-  }
-
-  next();
+  res.status(connected ? 200 : 503).json({
+    success: connected,
+    server: "Running",
+    database: connected ? "Connected" : "Disconnected",
+    databaseType: "Local MongoDB",
+    databaseName: mongoose.connection.name || "Not Connected",
+    databaseState: mongoose.connection.readyState
+  });
 });
 
 // ==================================
@@ -137,45 +217,138 @@ app.use((err, req, res, next) => {
 app.use((req, res) => {
   res.status(404).json({
     success: false,
-    message: "Route Not Found"
+    message: `Route Not Found: ${req.method} ${req.originalUrl}`
   });
 });
 
 // ==================================
-// MONGODB CONNECTION
+// GLOBAL ERROR HANDLER
 // ==================================
 
-async function startServer() {
-  try {
-    if (!process.env.MONGODB_URI) {
-      throw new Error("MONGODB_URI is missing in .env file");
+app.use((err, req, res, next) => {
+  console.error("API Error:", err);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || "Internal Server Error"
+  });
+});
+
+// ==================================
+// LOCAL MONGODB CONNECTION
+// ==================================
+
+async function connectDatabase() {
+  if (!process.env.JWT_SECRET) {
+    console.error("JWT_SECRET missing in server/.env");
+    return;
+  }
+
+  const MONGODB_URI =
+    process.env.MONGODB_URI ||
+    "mongodb://127.0.0.1:27017/smartcollege";
+
+  let retryDelay = 5000;
+
+  while (!isShuttingDown) {
+    try {
+      console.log("Connecting to Local MongoDB...");
+      console.log("Database: smartcollege");
+
+      await mongoose.connect(MONGODB_URI, {
+        serverSelectionTimeoutMS: 10000,
+        connectTimeoutMS: 10000,
+        socketTimeoutMS: 45000
+      });
+
+      console.log("MongoDB Local Connected Successfully!");
+      console.log("Database Name:", mongoose.connection.name);
+
+      return;
+
+    } catch (error) {
+      console.error("Local MongoDB Connection Failed!");
+      console.error("Error Name:", error.name);
+      console.error("Error Message:", error.message);
+
+      if (isShuttingDown) break;
+
+      console.log(
+        `Retrying in ${retryDelay / 1000} seconds...`
+      );
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, retryDelay);
+      });
+
+      retryDelay = Math.min(retryDelay * 2, 30000);
     }
-
-    if (!process.env.JWT_SECRET) {
-      throw new Error("JWT_SECRET is missing in .env file");
-    }
-
-    await mongoose.connect(process.env.MONGODB_URI, {
-      serverSelectionTimeoutMS: 15000
-    });
-
-    console.log("MongoDB Connected Successfully!");
-
-    app.listen(PORT, () => {
-      console.log(`Server running at http://localhost:${PORT}`);
-      console.log("Authentication API: /auth");
-      console.log("Department API: /departments");
-      console.log("Staff API: /staff");
-      console.log("Student API: /students");
-      console.log("Parent API: /parents");
-      console.log("User API: /users");
-      console.log("Profile Picture API: /uploads");
-    });
-
-  } catch (error) {
-    console.error("Server Startup Error:", error.message);
-    process.exitCode = 1;
   }
 }
 
-startServer();
+// ==================================
+// START HTTP SERVER
+// ==================================
+
+const server = app.listen(PORT, () => {
+  console.log("===================================");
+  console.log("SMART COLLEGE MANAGEMENT SYSTEM");
+  console.log("===================================");
+  console.log("SERVER STARTED SUCCESSFULLY");
+  console.log(`Server URL: http://localhost:${PORT}`);
+  console.log(`Health Check: http://localhost:${PORT}/health`);
+  console.log("Database: Local MongoDB");
+  console.log("===================================");
+});
+
+// ==================================
+// HANDLE SERVER ERRORS
+// ==================================
+
+server.on("error", (error) => {
+  console.error("HTTP Server Error:", error.message);
+
+  if (error.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use.`);
+  }
+});
+
+// ==================================
+// START DATABASE CONNECTION
+// ==================================
+
+connectDatabase();
+
+// ==================================
+// GRACEFUL SHUTDOWN
+// ==================================
+
+async function shutdown() {
+  if (isShuttingDown) return;
+
+  isShuttingDown = true;
+
+  console.log("\nShutting down application...");
+
+  server.close(async () => {
+    try {
+      await mongoose.disconnect();
+
+      console.log("Local MongoDB disconnected.");
+      console.log("Application stopped.");
+
+      process.exit(0);
+
+    } catch (error) {
+      console.error("Shutdown error:", error.message);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
